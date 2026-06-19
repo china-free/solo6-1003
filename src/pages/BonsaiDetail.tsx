@@ -56,9 +56,12 @@ const BonsaiDetail = () => {
   const [fertilizerNotes, setFertilizerNotes] = useState('');
   const [pruningLocation, setPruningLocation] = useState('');
   const [pruningNotes, setPruningNotes] = useState('');
+  const [beforePhotoFile, setBeforePhotoFile] = useState<File | null>(null);
+  const [afterPhotoFile, setAfterPhotoFile] = useState<File | null>(null);
   const [photoCaption, setPhotoCaption] = useState('');
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [pruningUploading, setPruningUploading] = useState(false);
 
   useEffect(() => {
     if (!isInitialized) {
@@ -105,12 +108,31 @@ const BonsaiDetail = () => {
     setShowFertilizingModal(false);
   };
 
-  const handleAddPruning = () => {
+  const handleAddPruning = async () => {
     if (!pruningLocation.trim()) return;
-    addPruningRecord(id, pruningLocation, pruningNotes);
-    setPruningLocation('');
-    setPruningNotes('');
-    setShowPruningModal(false);
+    setPruningUploading(true);
+    try {
+      let beforePhotoId: string | null = null;
+      let afterPhotoId: string | null = null;
+
+      if (beforePhotoFile) {
+        const photo = await addPhoto(id, beforePhotoFile, '修剪前');
+        beforePhotoId = photo.id;
+      }
+      if (afterPhotoFile) {
+        const photo = await addPhoto(id, afterPhotoFile, '修剪后');
+        afterPhotoId = photo.id;
+      }
+
+      addPruningRecord(id, pruningLocation, pruningNotes, beforePhotoId, afterPhotoId);
+      setPruningLocation('');
+      setPruningNotes('');
+      setBeforePhotoFile(null);
+      setAfterPhotoFile(null);
+      setShowPruningModal(false);
+    } finally {
+      setPruningUploading(false);
+    }
   };
 
   const handleAddPhoto = async () => {
@@ -532,27 +554,65 @@ const BonsaiDetail = () => {
             </div>
 
             {pruningRecords.length > 0 ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {pruningRecords.map((record, index) => (
-                  <div key={record.id} className="card p-6 animate-fade-in-up" style={{ animationDelay: `${index * 0.05}s`, opacity: 0 }}>
-                    <div className="flex items-start justify-between mb-4">
-                      <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-xl bg-earth-100 flex items-center justify-center">
-                          <Scissors className="w-5 h-5 text-earth-700" />
-                        </div>
-                        <div>
-                          <p className="text-sm text-forest-500">{formatDateTime(record.date)}</p>
-                          <p className="font-medium text-forest-900">{record.branchLocation}</p>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                {pruningRecords.map((record, index) => {
+                  const beforePhoto = record.beforePhotoId ? getPhotoById(record.beforePhotoId) : null;
+                  const afterPhoto = record.afterPhotoId ? getPhotoById(record.afterPhotoId) : null;
+                  return (
+                    <div key={record.id} className="card p-6 animate-fade-in-up" style={{ animationDelay: `${index * 0.05}s`, opacity: 0 }}>
+                      <div className="flex items-start justify-between mb-4">
+                        <div className="flex items-center gap-3">
+                          <div className="w-10 h-10 rounded-xl bg-earth-100 flex items-center justify-center">
+                            <Scissors className="w-5 h-5 text-earth-700" />
+                          </div>
+                          <div>
+                            <p className="text-sm text-forest-500">{formatDateTime(record.date)}</p>
+                            <p className="font-medium text-forest-900">{record.branchLocation}</p>
+                          </div>
                         </div>
                       </div>
+                      {(beforePhoto || afterPhoto) && (
+                        <div className={`mb-4 grid gap-3 ${beforePhoto && afterPhoto ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                          {beforePhoto && (
+                            <div className="relative group">
+                              <div className="aspect-video rounded-lg overflow-hidden bg-forest-50">
+                                <img
+                                  src={beforePhoto.dataUrl}
+                                  alt="修剪前"
+                                  className="w-full h-full object-cover cursor-pointer transition-transform group-hover:scale-105"
+                                  onClick={() => window.open(beforePhoto.dataUrl, '_blank')}
+                                />
+                              </div>
+                              <span className="absolute top-2 left-2 px-2 py-1 bg-amber-600/90 text-white text-xs rounded-md font-medium">
+                                修剪前
+                              </span>
+                            </div>
+                          )}
+                          {afterPhoto && (
+                            <div className="relative group">
+                              <div className="aspect-video rounded-lg overflow-hidden bg-forest-50">
+                                <img
+                                  src={afterPhoto.dataUrl}
+                                  alt="修剪后"
+                                  className="w-full h-full object-cover cursor-pointer transition-transform group-hover:scale-105"
+                                  onClick={() => window.open(afterPhoto.dataUrl, '_blank')}
+                                />
+                              </div>
+                              <span className="absolute top-2 left-2 px-2 py-1 bg-forest-600/90 text-white text-xs rounded-md font-medium">
+                                修剪后
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      {record.notes && (
+                        <div className="p-4 bg-parchment/50 rounded-xl">
+                          <p className="text-sm text-forest-700">{record.notes}</p>
+                        </div>
+                      )}
                     </div>
-                    {record.notes && (
-                      <div className="p-4 bg-parchment/50 rounded-xl">
-                        <p className="text-sm text-forest-700">{record.notes}</p>
-                      </div>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             ) : (
               <div className="card p-12 text-center">
@@ -695,11 +755,17 @@ const BonsaiDetail = () => {
 
       <Modal
         isOpen={showPruningModal}
-        onClose={() => setShowPruningModal(false)}
+        onClose={() => {
+          setShowPruningModal(false);
+          setBeforePhotoFile(null);
+          setAfterPhotoFile(null);
+          setPruningLocation('');
+          setPruningNotes('');
+        }}
         title="记录修剪"
-        size="sm"
+        size="md"
       >
-        <div className="space-y-4">
+        <div className="space-y-5">
           <div>
             <label className="label">修剪位置 *</label>
             <input
@@ -709,6 +775,74 @@ const BonsaiDetail = () => {
               placeholder="如：主干上部、左侧第一分枝..."
               className="input-field"
             />
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="label">修剪前照片（可选）</label>
+              {beforePhotoFile ? (
+                <div className="relative">
+                  <img
+                    src={URL.createObjectURL(beforePhotoFile)}
+                    alt="修剪前预览"
+                    className="w-full h-36 object-cover rounded-xl"
+                  />
+                  <button
+                    onClick={() => setBeforePhotoFile(null)}
+                    className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/50 text-white flex items-center justify-center hover:bg-black/70 transition-colors"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                  <span className="absolute top-2 left-2 px-2 py-0.5 bg-amber-600/90 text-white text-xs rounded-md font-medium">
+                    修剪前
+                  </span>
+                </div>
+              ) : (
+                <label className="block w-full h-36 border-2 border-dashed border-forest-300 rounded-xl flex flex-col items-center justify-center cursor-pointer hover:border-amber-500 hover:bg-amber-50/50 transition-all">
+                  <Image className="w-8 h-8 text-forest-400 mb-1.5" />
+                  <p className="text-forest-600 text-sm font-medium">上传修剪前照片</p>
+                  <p className="text-xs text-forest-500 mt-0.5">点击选择图片</p>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => setBeforePhotoFile(e.target.files?.[0] || null)}
+                  />
+                </label>
+              )}
+            </div>
+            <div>
+              <label className="label">修剪后照片（可选）</label>
+              {afterPhotoFile ? (
+                <div className="relative">
+                  <img
+                    src={URL.createObjectURL(afterPhotoFile)}
+                    alt="修剪后预览"
+                    className="w-full h-36 object-cover rounded-xl"
+                  />
+                  <button
+                    onClick={() => setAfterPhotoFile(null)}
+                    className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/50 text-white flex items-center justify-center hover:bg-black/70 transition-colors"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                  <span className="absolute top-2 left-2 px-2 py-0.5 bg-forest-600/90 text-white text-xs rounded-md font-medium">
+                    修剪后
+                  </span>
+                </div>
+              ) : (
+                <label className="block w-full h-36 border-2 border-dashed border-forest-300 rounded-xl flex flex-col items-center justify-center cursor-pointer hover:border-forest-500 hover:bg-forest-50/50 transition-all">
+                  <Image className="w-8 h-8 text-forest-400 mb-1.5" />
+                  <p className="text-forest-600 text-sm font-medium">上传修剪后照片</p>
+                  <p className="text-xs text-forest-500 mt-0.5">点击选择图片</p>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => setAfterPhotoFile(e.target.files?.[0] || null)}
+                  />
+                </label>
+              )}
+            </div>
           </div>
           <div>
             <label className="label">备注（可选）</label>
@@ -720,15 +854,25 @@ const BonsaiDetail = () => {
               rows={3}
             />
           </div>
-          <div className="flex gap-3 justify-end pt-4">
+          <div className="flex gap-3 justify-end pt-4 border-t border-forest-100">
             <button
-              onClick={() => setShowPruningModal(false)}
+              onClick={() => {
+                setShowPruningModal(false);
+                setBeforePhotoFile(null);
+                setAfterPhotoFile(null);
+                setPruningLocation('');
+                setPruningNotes('');
+              }}
               className="btn-outline"
             >
               取消
             </button>
-            <button onClick={handleAddPruning} className="btn-primary">
-              确认记录
+            <button
+              onClick={handleAddPruning}
+              disabled={!pruningLocation.trim() || pruningUploading}
+              className="btn-primary disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {pruningUploading ? '保存中...' : '确认记录'}
             </button>
           </div>
         </div>
