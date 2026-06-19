@@ -1,13 +1,15 @@
 import { create } from 'zustand';
 import type {
   Bonsai,
-  WateringRecord,
-  FertilizingRecord,
-  PruningRecord,
+  CareEvent,
   Photo,
   Activity,
   WateringReminder,
   BonsaiFormData,
+  AddWateringInput,
+  AddFertilizingInput,
+  AddPruningInput,
+  FertilizerType,
 } from '@/types';
 import { storage } from '@/utils/storage';
 import { generateId } from '@/utils/idGenerator';
@@ -16,37 +18,35 @@ import { compressImage } from '@/utils/photoHandler';
 
 interface BonsaiState {
   bonsais: Bonsai[];
-  wateringRecords: WateringRecord[];
-  fertilizingRecords: FertilizingRecord[];
-  pruningRecords: PruningRecord[];
+  careEvents: CareEvent[];
   photos: Photo[];
   isInitialized: boolean;
   init: () => void;
   getBonsaiById: (id: string) => Bonsai | undefined;
-  getWateringRecordsByBonsaiId: (bonsaiId: string) => WateringRecord[];
-  getFertilizingRecordsByBonsaiId: (bonsaiId: string) => FertilizingRecord[];
-  getPruningRecordsByBonsaiId: (bonsaiId: string) => PruningRecord[];
+  getEventsByBonsaiId: (bonsaiId: string) => CareEvent[];
+  getWateringEvents: (bonsaiId: string) => CareEvent[];
+  getFertilizingEvents: (bonsaiId: string) => CareEvent[];
+  getPruningEvents: (bonsaiId: string) => CareEvent[];
   getPhotosByBonsaiId: (bonsaiId: string) => Photo[];
   getPhotoById: (id: string) => Photo | undefined;
+  getEventPhotos: (eventId: string) => Photo[];
   getWateringReminders: () => WateringReminder[];
   getRecentActivities: (limit?: number) => Activity[];
   getStats: () => { total: number; needWateringToday: number; overdue: number; thisMonthCare: number };
   addBonsai: (data: BonsaiFormData) => Promise<Bonsai>;
   updateBonsai: (id: string, data: Partial<BonsaiFormData>) => Promise<void>;
   deleteBonsai: (id: string) => void;
-  addWateringRecord: (bonsaiId: string, notes?: string) => void;
-  addFertilizingRecord: (bonsaiId: string, type: 'slow_release' | 'liquid', amount: string, notes?: string) => void;
-  addPruningRecord: (bonsaiId: string, branchLocation: string, notes?: string, beforePhotoId?: string | null, afterPhotoId?: string | null) => void;
-  addPhoto: (bonsaiId: string, file: File, caption?: string) => Promise<Photo>;
+  addWateringEvent: (input: AddWateringInput) => Promise<void>;
+  addFertilizingEvent: (input: AddFertilizingInput) => Promise<void>;
+  addPruningEvent: (input: AddPruningInput) => Promise<void>;
+  addStandalonePhoto: (bonsaiId: string, file: File, caption?: string) => Promise<Photo>;
   deletePhoto: (photoId: string) => void;
   refresh: () => void;
 }
 
 const generateMockData = (): {
   bonsais: Bonsai[];
-  wateringRecords: WateringRecord[];
-  fertilizingRecords: FertilizingRecord[];
-  pruningRecords: PruningRecord[];
+  careEvents: CareEvent[];
   photos: Photo[];
 } => {
   const now = new Date();
@@ -102,40 +102,56 @@ const generateMockData = (): {
     },
   ];
 
-  const wateringRecords: WateringRecord[] = [
-    { id: generateId(), bonsaiId: bonsaiId1, date: createDate(4), notes: '浇透水' },
-    { id: generateId(), bonsaiId: bonsaiId1, date: createDate(9), notes: '' },
-    { id: generateId(), bonsaiId: bonsaiId1, date: createDate(14), notes: '天气炎热，多浇了一些' },
-    { id: generateId(), bonsaiId: bonsaiId2, date: createDate(2), notes: '' },
-    { id: generateId(), bonsaiId: bonsaiId2, date: createDate(5), notes: '' },
-    { id: generateId(), bonsaiId: bonsaiId2, date: createDate(8), notes: '雨天，少浇水' },
-    { id: generateId(), bonsaiId: bonsaiId3, date: createDate(5), notes: '' },
-    { id: generateId(), bonsaiId: bonsaiId3, date: createDate(9), notes: '' },
+  const careEvents: CareEvent[] = [
+    { id: generateId(), bonsaiId: bonsaiId1, type: 'watering', timestamp: createDate(4), notes: '浇透水', photoIds: [] },
+    { id: generateId(), bonsaiId: bonsaiId1, type: 'watering', timestamp: createDate(9), notes: '', photoIds: [] },
+    { id: generateId(), bonsaiId: bonsaiId1, type: 'watering', timestamp: createDate(14), notes: '天气炎热，多浇了一些', photoIds: [] },
+    { id: generateId(), bonsaiId: bonsaiId2, type: 'watering', timestamp: createDate(2), notes: '', photoIds: [] },
+    { id: generateId(), bonsaiId: bonsaiId2, type: 'watering', timestamp: createDate(5), notes: '', photoIds: [] },
+    { id: generateId(), bonsaiId: bonsaiId2, type: 'watering', timestamp: createDate(8), notes: '雨天，少浇水', photoIds: [] },
+    { id: generateId(), bonsaiId: bonsaiId3, type: 'watering', timestamp: createDate(5), notes: '', photoIds: [] },
+    { id: generateId(), bonsaiId: bonsaiId3, type: 'watering', timestamp: createDate(9), notes: '', photoIds: [] },
+    { id: generateId(), bonsaiId: bonsaiId1, type: 'fertilizing', timestamp: createDate(30), notes: '春季施肥', photoIds: [], fertilizerType: 'slow_release', amount: '15g' },
+    { id: generateId(), bonsaiId: bonsaiId1, type: 'fertilizing', timestamp: createDate(60), notes: '液肥灌根', photoIds: [], fertilizerType: 'liquid', amount: '1:1000' },
+    { id: generateId(), bonsaiId: bonsaiId2, type: 'fertilizing', timestamp: createDate(20), notes: '', photoIds: [], fertilizerType: 'slow_release', amount: '10g' },
+    { id: generateId(), bonsaiId: bonsaiId3, type: 'fertilizing', timestamp: createDate(25), notes: '叶面喷施', photoIds: [], fertilizerType: 'liquid', amount: '1:800' },
+    { id: generateId(), bonsaiId: bonsaiId1, type: 'pruning', timestamp: createDate(60), notes: '造型修剪，去除徒长枝', photoIds: [], pruningLocation: '主干上部，顶部枝条' },
+    { id: generateId(), bonsaiId: bonsaiId2, type: 'pruning', timestamp: createDate(30), notes: '缩枝整型', photoIds: [], pruningLocation: '左侧第一分枝' },
+    { id: generateId(), bonsaiId: bonsaiId3, type: 'pruning', timestamp: createDate(45), notes: '控制高度，促进侧枝', photoIds: [], pruningLocation: '顶部和右侧' },
   ];
 
-  const fertilizingRecords: FertilizingRecord[] = [
-    { id: generateId(), bonsaiId: bonsaiId1, date: createDate(30), type: 'slow_release', amount: '15g', notes: '春季施肥' },
-    { id: generateId(), bonsaiId: bonsaiId1, date: createDate(60), type: 'liquid', amount: '1:1000', notes: '液肥灌根' },
-    { id: generateId(), bonsaiId: bonsaiId2, date: createDate(20), type: 'slow_release', amount: '10g', notes: '' },
-    { id: generateId(), bonsaiId: bonsaiId3, date: createDate(25), type: 'liquid', amount: '1:800', notes: '叶面喷施' },
-  ];
+  return { bonsais, careEvents, photos: [] };
+};
 
-  const pruningRecords: PruningRecord[] = [
-    { id: generateId(), bonsaiId: bonsaiId1, date: createDate(60), branchLocation: '主干上部，顶部枝条', notes: '造型修剪，去除徒长枝', beforePhotoId: null, afterPhotoId: null },
-    { id: generateId(), bonsaiId: bonsaiId2, date: createDate(30), branchLocation: '左侧第一分枝', notes: '缩枝整型', beforePhotoId: null, afterPhotoId: null },
-    { id: generateId(), bonsaiId: bonsaiId3, date: createDate(45), branchLocation: '顶部和右侧', notes: '控制高度，促进侧枝', beforePhotoId: null, afterPhotoId: null },
-  ];
-
+const processPhotoFiles = async (
+  files: File[],
+  bonsaiId: string,
+  careEventId: string,
+  captions: string[] = []
+): Promise<{ photos: Photo[]; photoIds: string[] }> => {
   const photos: Photo[] = [];
-
-  return { bonsais, wateringRecords, fertilizingRecords, pruningRecords, photos };
+  const photoIds: string[] = [];
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    const dataUrl = await compressImage(file);
+    const photoId = generateId();
+    const photo: Photo = {
+      id: photoId,
+      bonsaiId,
+      dataUrl,
+      date: new Date().toISOString(),
+      caption: captions[i] || '',
+      careEventId,
+    };
+    photos.push(photo);
+    photoIds.push(photoId);
+  }
+  return { photos, photoIds };
 };
 
 export const useBonsaiStore = create<BonsaiState>((set, get) => ({
   bonsais: [],
-  wateringRecords: [],
-  fertilizingRecords: [],
-  pruningRecords: [],
+  careEvents: [],
   photos: [],
   isInitialized: false,
 
@@ -144,24 +160,18 @@ export const useBonsaiStore = create<BonsaiState>((set, get) => ({
     if (storedBonsais.length === 0) {
       const mockData = generateMockData();
       storage.saveBonsais(mockData.bonsais);
-      storage.saveWateringRecords(mockData.wateringRecords);
-      storage.saveFertilizingRecords(mockData.fertilizingRecords);
-      storage.savePruningRecords(mockData.pruningRecords);
+      storage.saveCareEvents(mockData.careEvents);
       storage.savePhotos(mockData.photos);
       set({
         bonsais: mockData.bonsais,
-        wateringRecords: mockData.wateringRecords,
-        fertilizingRecords: mockData.fertilizingRecords,
-        pruningRecords: mockData.pruningRecords,
+        careEvents: mockData.careEvents,
         photos: mockData.photos,
         isInitialized: true,
       });
     } else {
       set({
         bonsais: storedBonsais,
-        wateringRecords: storage.getWateringRecords(),
-        fertilizingRecords: storage.getFertilizingRecords(),
-        pruningRecords: storage.getPruningRecords(),
+        careEvents: storage.getCareEvents(),
         photos: storage.getPhotos(),
         isInitialized: true,
       });
@@ -170,19 +180,29 @@ export const useBonsaiStore = create<BonsaiState>((set, get) => ({
 
   getBonsaiById: (id) => get().bonsais.find(b => b.id === id),
 
-  getWateringRecordsByBonsaiId: (bonsaiId) =>
-    get().wateringRecords.filter(r => r.bonsaiId === bonsaiId).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()),
+  getEventsByBonsaiId: (bonsaiId) =>
+    get().careEvents
+      .filter(e => e.bonsaiId === bonsaiId)
+      .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()),
 
-  getFertilizingRecordsByBonsaiId: (bonsaiId) =>
-    get().fertilizingRecords.filter(r => r.bonsaiId === bonsaiId).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()),
+  getWateringEvents: (bonsaiId) =>
+    get().getEventsByBonsaiId(bonsaiId).filter(e => e.type === 'watering'),
 
-  getPruningRecordsByBonsaiId: (bonsaiId) =>
-    get().pruningRecords.filter(r => r.bonsaiId === bonsaiId).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()),
+  getFertilizingEvents: (bonsaiId) =>
+    get().getEventsByBonsaiId(bonsaiId).filter(e => e.type === 'fertilizing'),
+
+  getPruningEvents: (bonsaiId) =>
+    get().getEventsByBonsaiId(bonsaiId).filter(e => e.type === 'pruning'),
 
   getPhotosByBonsaiId: (bonsaiId) =>
-    get().photos.filter(p => p.bonsaiId === bonsaiId).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()),
+    get().photos
+      .filter(p => p.bonsaiId === bonsaiId)
+      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()),
 
   getPhotoById: (id) => get().photos.find(p => p.id === id),
+
+  getEventPhotos: (eventId) =>
+    get().photos.filter(p => p.careEventId === eventId),
 
   getWateringReminders: () => {
     const { bonsais } = get();
@@ -207,81 +227,70 @@ export const useBonsaiStore = create<BonsaiState>((set, get) => ({
   },
 
   getRecentActivities: (limit = 10) => {
-    const { bonsais, wateringRecords, fertilizingRecords, pruningRecords, photos } = get();
+    const { bonsais, careEvents, photos } = get();
     const activities: Activity[] = [];
 
     const bonsaiMap = new Map(bonsais.map(b => [b.id, b.name]));
 
-    wateringRecords.forEach(r => {
-      const name = bonsaiMap.get(r.bonsaiId);
-      if (name) {
-        activities.push({
-          id: r.id,
-          bonsaiId: r.bonsaiId,
-          bonsaiName: name,
-          type: 'watering',
-          date: r.date,
-          description: r.notes || '浇水',
-        });
+    careEvents.forEach(event => {
+      const name = bonsaiMap.get(event.bonsaiId);
+      if (!name) return;
+
+      let description = event.notes;
+      if (event.type === 'fertilizing') {
+        const typeName = (event.fertilizerType as FertilizerType) === 'slow_release' ? '缓释肥' : '液肥';
+        description = `施用${typeName} ${event.amount}${event.notes ? ` - ${event.notes}` : ''}`;
+      } else if (event.type === 'pruning') {
+        description = `修剪 ${event.pruningLocation}${event.notes ? ` - ${event.notes}` : ''}`;
+      } else {
+        description = event.notes || '浇水';
       }
+
+      const eventPhotos = get().getEventPhotos(event.id);
+      const firstThumbnail = eventPhotos.length > 0 ? eventPhotos[0].dataUrl : undefined;
+
+      activities.push({
+        id: event.id,
+        bonsaiId: event.bonsaiId,
+        bonsaiName: name,
+        type: event.type,
+        date: event.timestamp,
+        description,
+        photoThumbnailUrl: firstThumbnail,
+      });
     });
 
-    fertilizingRecords.forEach(r => {
-      const name = bonsaiMap.get(r.bonsaiId);
-      if (name) {
-        const typeName = r.type === 'slow_release' ? '缓释肥' : '液肥';
-        activities.push({
-          id: r.id,
-          bonsaiId: r.bonsaiId,
-          bonsaiName: name,
-          type: 'fertilizing',
-          date: r.date,
-          description: `施用${typeName} ${r.amount}${r.notes ? ` - ${r.notes}` : ''}`,
-        });
-      }
-    });
+    photos
+      .filter(p => !p.careEventId)
+      .forEach(photo => {
+        const name = bonsaiMap.get(photo.bonsaiId);
+        if (name) {
+          activities.push({
+            id: photo.id,
+            bonsaiId: photo.bonsaiId,
+            bonsaiName: name,
+            type: 'photo',
+            date: photo.date,
+            description: photo.caption || '拍照存档',
+            photoThumbnailUrl: photo.dataUrl,
+          });
+        }
+      });
 
-    pruningRecords.forEach(r => {
-      const name = bonsaiMap.get(r.bonsaiId);
-      if (name) {
-        activities.push({
-          id: r.id,
-          bonsaiId: r.bonsaiId,
-          bonsaiName: name,
-          type: 'pruning',
-          date: r.date,
-          description: `修剪 ${r.branchLocation}${r.notes ? ` - ${r.notes}` : ''}`,
-        });
-      }
-    });
-
-    photos.forEach(p => {
-      const name = bonsaiMap.get(p.bonsaiId);
-      if (name) {
-        activities.push({
-          id: p.id,
-          bonsaiId: p.bonsaiId,
-          bonsaiName: name,
-          type: 'photo',
-          date: p.date,
-          description: p.caption || '拍照存档',
-        });
-      }
-    });
-
-    return activities.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()).slice(0, limit);
+    return activities
+      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+      .slice(0, limit);
   },
 
   getStats: () => {
     const reminders = get().getWateringReminders();
-    const today = getTodayString();
     const thisMonthStart = new Date();
     thisMonthStart.setDate(1);
     thisMonthStart.setHours(0, 0, 0, 0);
 
-    const { wateringRecords, fertilizingRecords, pruningRecords } = get();
-    const allRecords = [...wateringRecords, ...fertilizingRecords, ...pruningRecords];
-    const thisMonthCare = allRecords.filter(r => new Date(r.date) >= thisMonthStart).length;
+    const thisMonthCare = get().careEvents.filter(
+      e => new Date(e.timestamp) >= thisMonthStart
+    ).length;
 
     return {
       total: get().bonsais.length,
@@ -294,6 +303,7 @@ export const useBonsaiStore = create<BonsaiState>((set, get) => ({
   addBonsai: async (data) => {
     const now = new Date().toISOString();
     let thumbnailId: string | null = null;
+    let newPhotos: Photo[] = [];
 
     if (data.thumbnailFile) {
       const dataUrl = await compressImage(data.thumbnailFile, 600, 0.85);
@@ -304,10 +314,9 @@ export const useBonsaiStore = create<BonsaiState>((set, get) => ({
         dataUrl,
         date: now,
         caption: '盆景照片',
+        careEventId: null,
       };
-      const photos = [...get().photos, photo];
-      get().photos = photos;
-      storage.savePhotos(photos);
+      newPhotos.push(photo);
       thumbnailId = photoId;
     }
 
@@ -326,22 +335,24 @@ export const useBonsaiStore = create<BonsaiState>((set, get) => ({
     };
 
     if (thumbnailId) {
-      const photos = get().photos.map(p =>
+      newPhotos = newPhotos.map(p =>
         p.id === thumbnailId ? { ...p, bonsaiId: bonsai.id } : p
       );
-      set({ photos });
-      storage.savePhotos(photos);
     }
 
     const bonsais = [...get().bonsais, bonsai];
-    set({ bonsais });
+    const photos = [...get().photos, ...newPhotos];
+
+    set({ bonsais, photos });
     storage.saveBonsais(bonsais);
+    storage.savePhotos(photos);
     return bonsai;
   },
 
   updateBonsai: async (id, data) => {
     const now = new Date().toISOString();
     let thumbnailId = get().getBonsaiById(id)?.thumbnailId ?? null;
+    let newPhotos: Photo[] = [];
 
     if (data.thumbnailFile) {
       const dataUrl = await compressImage(data.thumbnailFile, 600, 0.85);
@@ -352,10 +363,9 @@ export const useBonsaiStore = create<BonsaiState>((set, get) => ({
         dataUrl,
         date: now,
         caption: '盆景照片',
+        careEventId: null,
       };
-      const photos = [...get().photos, photo];
-      set({ photos });
-      storage.savePhotos(photos);
+      newPhotos.push(photo);
       thumbnailId = photoId;
     }
 
@@ -373,88 +383,175 @@ export const useBonsaiStore = create<BonsaiState>((set, get) => ({
           }
         : b
     );
-    set({ bonsais });
+    const photos = [...get().photos, ...newPhotos];
+
+    set({ bonsais, photos });
     storage.saveBonsais(bonsais);
+    storage.savePhotos(photos);
   },
 
   deleteBonsai: (id) => {
     const bonsais = get().bonsais.filter(b => b.id !== id);
-    const wateringRecords = get().wateringRecords.filter(r => r.bonsaiId !== id);
-    const fertilizingRecords = get().fertilizingRecords.filter(r => r.bonsaiId !== id);
-    const pruningRecords = get().pruningRecords.filter(r => r.bonsaiId !== id);
+    const careEvents = get().careEvents.filter(e => e.bonsaiId !== id);
     const photos = get().photos.filter(p => p.bonsaiId !== id);
 
-    set({ bonsais, wateringRecords, fertilizingRecords, pruningRecords, photos });
+    set({ bonsais, careEvents, photos });
     storage.saveBonsais(bonsais);
-    storage.saveWateringRecords(wateringRecords);
-    storage.saveFertilizingRecords(fertilizingRecords);
-    storage.savePruningRecords(pruningRecords);
+    storage.saveCareEvents(careEvents);
     storage.savePhotos(photos);
   },
 
-  addWateringRecord: (bonsaiId, notes = '') => {
+  addWateringEvent: async (input) => {
     const now = new Date().toISOString();
-    const record: WateringRecord = {
-      id: generateId(),
-      bonsaiId,
-      date: now,
-      notes,
-    };
-    const wateringRecords = [...get().wateringRecords, record];
-    set({ wateringRecords });
-    storage.saveWateringRecords(wateringRecords);
+    const eventId = generateId();
 
+    let allPhotos = [...get().photos];
+    const photoIds: string[] = [];
+
+    if (input.photoFiles && input.photoFiles.length > 0) {
+      const { photos, photoIds: ids } = await processPhotoFiles(
+        input.photoFiles,
+        input.bonsaiId,
+        eventId
+      );
+      allPhotos = [...allPhotos, ...photos];
+      photoIds.push(...ids);
+    }
+
+    const event: CareEvent = {
+      id: eventId,
+      bonsaiId: input.bonsaiId,
+      type: 'watering',
+      timestamp: now,
+      notes: input.notes || '',
+      photoIds,
+    };
+
+    const careEvents = [...get().careEvents, event];
     const bonsais = get().bonsais.map(b =>
-      b.id === bonsaiId ? { ...b, lastWateredDate: now, updatedAt: now } : b
+      b.id === input.bonsaiId ? { ...b, lastWateredDate: now, updatedAt: now } : b
     );
-    set({ bonsais });
+
+    const bonsai = bonsais.find(b => b.id === input.bonsaiId);
+    if (bonsai && !bonsai.thumbnailId && photoIds.length > 0) {
+      const idx = bonsais.findIndex(b => b.id === input.bonsaiId);
+      bonsais[idx] = { ...bonsais[idx], thumbnailId: photoIds[0] };
+    }
+
+    set({ careEvents, bonsais, photos: allPhotos });
+    storage.saveCareEvents(careEvents);
     storage.saveBonsais(bonsais);
+    storage.savePhotos(allPhotos);
   },
 
-  addFertilizingRecord: (bonsaiId, type, amount, notes = '') => {
+  addFertilizingEvent: async (input) => {
     const now = new Date().toISOString();
-    const record: FertilizingRecord = {
-      id: generateId(),
-      bonsaiId,
-      date: now,
-      type,
-      amount,
-      notes,
-    };
-    const fertilizingRecords = [...get().fertilizingRecords, record];
-    set({ fertilizingRecords });
-    storage.saveFertilizingRecords(fertilizingRecords);
+    const eventId = generateId();
 
+    let allPhotos = [...get().photos];
+    const photoIds: string[] = [];
+
+    if (input.photoFiles && input.photoFiles.length > 0) {
+      const { photos, photoIds: ids } = await processPhotoFiles(
+        input.photoFiles,
+        input.bonsaiId,
+        eventId
+      );
+      allPhotos = [...allPhotos, ...photos];
+      photoIds.push(...ids);
+    }
+
+    const event: CareEvent = {
+      id: eventId,
+      bonsaiId: input.bonsaiId,
+      type: 'fertilizing',
+      timestamp: now,
+      notes: input.notes || '',
+      photoIds,
+      fertilizerType: input.fertilizerType,
+      amount: input.amount,
+    };
+
+    const careEvents = [...get().careEvents, event];
     const bonsais = get().bonsais.map(b =>
-      b.id === bonsaiId ? { ...b, updatedAt: now } : b
+      b.id === input.bonsaiId ? { ...b, updatedAt: now } : b
     );
-    set({ bonsais });
+
+    const bonsai = bonsais.find(b => b.id === input.bonsaiId);
+    if (bonsai && !bonsai.thumbnailId && photoIds.length > 0) {
+      const idx = bonsais.findIndex(b => b.id === input.bonsaiId);
+      bonsais[idx] = { ...bonsais[idx], thumbnailId: photoIds[0] };
+    }
+
+    set({ careEvents, bonsais, photos: allPhotos });
+    storage.saveCareEvents(careEvents);
     storage.saveBonsais(bonsais);
+    storage.savePhotos(allPhotos);
   },
 
-  addPruningRecord: (bonsaiId, branchLocation, notes = '', beforePhotoId = null, afterPhotoId = null) => {
+  addPruningEvent: async (input) => {
     const now = new Date().toISOString();
-    const record: PruningRecord = {
-      id: generateId(),
-      bonsaiId,
-      date: now,
-      branchLocation,
-      beforePhotoId,
-      afterPhotoId,
-      notes,
-    };
-    const pruningRecords = [...get().pruningRecords, record];
-    set({ pruningRecords });
-    storage.savePruningRecords(pruningRecords);
+    const eventId = generateId();
 
+    let allPhotos = [...get().photos];
+    const photoIds: string[] = [];
+    const photoFiles: File[] = [];
+    const captions: string[] = [];
+
+    if (input.beforePhotoFile) {
+      photoFiles.push(input.beforePhotoFile);
+      captions.push('修剪前');
+    }
+    if (input.afterPhotoFile) {
+      photoFiles.push(input.afterPhotoFile);
+      captions.push('修剪后');
+    }
+    if (input.otherPhotoFiles && input.otherPhotoFiles.length > 0) {
+      photoFiles.push(...input.otherPhotoFiles);
+      input.otherPhotoFiles.forEach(() => captions.push(''));
+    }
+
+    if (photoFiles.length > 0) {
+      const { photos, photoIds: ids } = await processPhotoFiles(
+        photoFiles,
+        input.bonsaiId,
+        eventId,
+        captions
+      );
+      allPhotos = [...allPhotos, ...photos];
+      photoIds.push(...ids);
+    }
+
+    const event: CareEvent = {
+      id: eventId,
+      bonsaiId: input.bonsaiId,
+      type: 'pruning',
+      timestamp: now,
+      notes: input.notes || '',
+      photoIds,
+      pruningLocation: input.pruningLocation,
+    };
+
+    const careEvents = [...get().careEvents, event];
     const bonsais = get().bonsais.map(b =>
-      b.id === bonsaiId ? { ...b, lastPrunedDate: now, updatedAt: now } : b
+      b.id === input.bonsaiId ? { ...b, lastPrunedDate: now, updatedAt: now } : b
     );
-    set({ bonsais });
+
+    const bonsai = bonsais.find(b => b.id === input.bonsaiId);
+    if (bonsai && !bonsai.thumbnailId && photoIds.length > 0) {
+      const afterIdx = captions.indexOf('修剪后');
+      const thumbId = afterIdx >= 0 ? photoIds[afterIdx] : photoIds[0];
+      const idx = bonsais.findIndex(b => b.id === input.bonsaiId);
+      bonsais[idx] = { ...bonsais[idx], thumbnailId: thumbId };
+    }
+
+    set({ careEvents, bonsais, photos: allPhotos });
+    storage.saveCareEvents(careEvents);
     storage.saveBonsais(bonsais);
+    storage.savePhotos(allPhotos);
   },
 
-  addPhoto: async (bonsaiId, file, caption = '') => {
+  addStandalonePhoto: async (bonsaiId, file, caption = '') => {
     const now = new Date().toISOString();
     const dataUrl = await compressImage(file);
     const photo: Photo = {
@@ -463,6 +560,7 @@ export const useBonsaiStore = create<BonsaiState>((set, get) => ({
       dataUrl,
       date: now,
       caption,
+      careEventId: null,
     };
     const photos = [...get().photos, photo];
     set({ photos });
@@ -485,6 +583,14 @@ export const useBonsaiStore = create<BonsaiState>((set, get) => ({
     set({ photos });
     storage.savePhotos(photos);
 
+    const careEvents = get().careEvents.map(e =>
+      e.photoIds.includes(photoId)
+        ? { ...e, photoIds: e.photoIds.filter(id => id !== photoId) }
+        : e
+    );
+    set({ careEvents });
+    storage.saveCareEvents(careEvents);
+
     const bonsais = get().bonsais.map(b =>
       b.thumbnailId === photoId ? { ...b, thumbnailId: null } : b
     );
@@ -495,9 +601,7 @@ export const useBonsaiStore = create<BonsaiState>((set, get) => ({
   refresh: () => {
     set({
       bonsais: storage.getBonsais(),
-      wateringRecords: storage.getWateringRecords(),
-      fertilizingRecords: storage.getFertilizingRecords(),
-      pruningRecords: storage.getPruningRecords(),
+      careEvents: storage.getCareEvents(),
       photos: storage.getPhotos(),
     });
   },

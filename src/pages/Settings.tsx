@@ -4,7 +4,7 @@ import { useBonsaiStore } from '@/store/useBonsaiStore';
 import { exportData, importData, validateBackupFile } from '@/utils/exportImport';
 
 const Settings = () => {
-  const { bonsais, wateringRecords, fertilizingRecords, pruningRecords, photos, refresh, init } = useBonsaiStore();
+  const { bonsais, careEvents, photos, refresh, init } = useBonsaiStore();
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importOverwrite, setImportOverwrite] = useState(false);
   const [importStatus, setImportStatus] = useState<'idle' | 'validating' | 'success' | 'error'>('idle');
@@ -12,7 +12,7 @@ const Settings = () => {
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [clearing, setClearing] = useState(false);
 
-  const totalRecords = wateringRecords.length + fertilizingRecords.length + pruningRecords.length;
+  const totalRecords = careEvents.length;
 
   const handleExport = () => {
     exportData();
@@ -89,15 +89,15 @@ const Settings = () => {
               <p className="text-sm text-forest-600">盆景总数</p>
             </div>
             <div className="text-center p-4 bg-sky-50 rounded-xl">
-              <p className="text-2xl font-bold text-sky-800">{wateringRecords.length}</p>
+              <p className="text-2xl font-bold text-sky-800">{careEvents.filter(e => e.type === 'watering').length}</p>
               <p className="text-sm text-sky-600">浇水记录</p>
             </div>
             <div className="text-center p-4 bg-forest-100 rounded-xl">
-              <p className="text-2xl font-bold text-forest-800">{fertilizingRecords.length}</p>
+              <p className="text-2xl font-bold text-forest-800">{careEvents.filter(e => e.type === 'fertilizing').length}</p>
               <p className="text-sm text-forest-600">施肥记录</p>
             </div>
             <div className="text-center p-4 bg-earth-50 rounded-xl">
-              <p className="text-2xl font-bold text-earth-800">{pruningRecords.length}</p>
+              <p className="text-2xl font-bold text-earth-800">{careEvents.filter(e => e.type === 'pruning').length}</p>
               <p className="text-sm text-earth-600">修剪记录</p>
             </div>
           </div>

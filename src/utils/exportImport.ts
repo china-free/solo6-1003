@@ -45,17 +45,14 @@ export const validateBackupFile = (file: File): Promise<boolean> => {
     reader.onload = (e) => {
       try {
         const data = JSON.parse(e.target?.result as string);
-        const isValid = 
-          data.bonsais && 
-          Array.isArray(data.bonsais) &&
-          data.wateringRecords &&
-          Array.isArray(data.wateringRecords) &&
-          data.fertilizingRecords &&
-          Array.isArray(data.fertilizingRecords) &&
-          data.pruningRecords &&
-          Array.isArray(data.pruningRecords) &&
-          data.photos &&
-          Array.isArray(data.photos);
+        const hasBonsais = data.bonsais && Array.isArray(data.bonsais);
+        const hasPhotos = data.photos && Array.isArray(data.photos);
+        const hasNewFormat = data.careEvents && Array.isArray(data.careEvents);
+        const hasLegacyFormat =
+          data.wateringRecords && Array.isArray(data.wateringRecords) &&
+          data.fertilizingRecords && Array.isArray(data.fertilizingRecords) &&
+          data.pruningRecords && Array.isArray(data.pruningRecords);
+        const isValid = hasBonsais && hasPhotos && (hasNewFormat || hasLegacyFormat);
         resolve(isValid);
       } catch {
         resolve(false);

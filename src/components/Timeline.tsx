@@ -92,24 +92,35 @@ const Timeline = ({ activities }: TimelineProps) => {
                 activity.type
               )} transition-all duration-200 hover:shadow-md`}
             >
-              <div className="flex items-start justify-between mb-2">
-                <div>
-                  <span
-                    className={`inline-block px-2 py-0.5 rounded text-xs font-medium text-white ${getActivityColor(
-                      activity.type
-                    )} mb-1`}
-                  >
-                    {getActivityLabel(activity.type)}
-                  </span>
-                  <h4 className="font-medium text-forest-900">
-                    {activity.bonsaiName}
-                  </h4>
+              <div className="flex items-start gap-4">
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-start justify-between mb-2">
+                    <div>
+                      <span
+                        className={`inline-block px-2 py-0.5 rounded text-xs font-medium text-white ${getActivityColor(
+                          activity.type
+                        )} mb-1`}
+                      >
+                        {getActivityLabel(activity.type)}
+                      </span>
+                      <h4 className="font-medium text-forest-900">
+                        {activity.bonsaiName}
+                      </h4>
+                    </div>
+                    <span className="text-xs text-forest-500 whitespace-nowrap ml-4">
+                      {formatDateTime(activity.date)}
+                    </span>
+                  </div>
+                  <p className="text-sm text-forest-700">{activity.description}</p>
                 </div>
-                <span className="text-xs text-forest-500 whitespace-nowrap ml-4">
-                  {formatDateTime(activity.date)}
-                </span>
+                {activity.photoThumbnailUrl && (
+                  <img
+                    src={activity.photoThumbnailUrl}
+                    alt={`${activity.bonsaiName} 缩略图`}
+                    className="w-12 h-12 rounded-lg object-cover flex-shrink-0 border border-white shadow-sm"
+                  />
+                )}
               </div>
-              <p className="text-sm text-forest-700">{activity.description}</p>
             </div>
           </div>
         ))}

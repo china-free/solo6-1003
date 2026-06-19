@@ -20,7 +20,7 @@ import { useBonsaiStore } from '@/store/useBonsaiStore';
 import PhotoGallery from '@/components/PhotoGallery';
 import Modal from '@/components/Modal';
 import { formatDate, formatDateTime, getNextWateringDate, getDaysFromToday, getWateringStatus } from '@/utils/dateUtils';
-import type { FertilizerType } from '@/types';
+import type { FertilizerType, CareEvent, Photo as PhotoType } from '@/types';
 
 type TabType = 'info' | 'watering' | 'fertilizing' | 'pruning' | 'photos';
 
@@ -31,15 +31,16 @@ const BonsaiDetail = () => {
     init,
     isInitialized,
     getBonsaiById,
-    getWateringRecordsByBonsaiId,
-    getFertilizingRecordsByBonsaiId,
-    getPruningRecordsByBonsaiId,
+    getWateringEvents,
+    getFertilizingEvents,
+    getPruningEvents,
     getPhotosByBonsaiId,
     getPhotoById,
-    addWateringRecord,
-    addFertilizingRecord,
-    addPruningRecord,
-    addPhoto,
+    getEventPhotos,
+    addWateringEvent,
+    addFertilizingEvent,
+    addPruningEvent,
+    addStandalonePhoto,
     deletePhoto,
     deleteBonsai,
   } = useBonsaiStore();
@@ -51,9 +52,11 @@ const BonsaiDetail = () => {
   const [showPhotoModal, setShowPhotoModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [wateringNotes, setWateringNotes] = useState('');
+  const [wateringPhotos, setWateringPhotos] = useState<File[]>([]);
   const [fertilizerType, setFertilizerType] = useState<FertilizerType>('slow_release');
   const [fertilizerAmount, setFertilizerAmount] = useState('');
   const [fertilizerNotes, setFertilizerNotes] = useState('');
+  const [fertilizingPhotos, setFertilizingPhotos] = useState<File[]>([]);
   const [pruningLocation, setPruningLocation] = useState('');
   const [pruningNotes, setPruningNotes] = useState('');
   const [beforePhotoFile, setBeforePhotoFile] = useState<File | null>(null);
@@ -61,6 +64,8 @@ const BonsaiDetail = () => {
   const [photoCaption, setPhotoCaption] = useState('');
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [wateringUploading, setWateringUploading] = useState(false);
+  const [fertilizingUploading, setFertilizingUploading] = useState(false);
   const [pruningUploading, setPruningUploading] = useState(false);
 
   useEffect(() => {
@@ -72,9 +77,9 @@ const BonsaiDetail = () => {
   if (!id) return null;
 
   const bonsai = getBonsaiById(id);
-  const wateringRecords = getWateringRecordsByBonsaiId(id);
-  const fertilizingRecords = getFertilizingRecordsByBonsaiId(id);
-  const pruningRecords = getPruningRecordsByBonsaiId(id);
+  const wateringEvents = getWateringEvents(id);
+  const fertilizingEvents = getFertilizingEvents(id);
+  const pruningEvents = getPruningEvents(id);
   const photos = getPhotosByBonsaiId(id);
   const thumbnail = bonsai?.thumbnailId ? getPhotoById(bonsai.thumbnailId) : null;
 
@@ -94,37 +99,53 @@ const BonsaiDetail = () => {
   const daysRemaining = getDaysFromToday(nextWateringDate);
   const wateringStatus = getWateringStatus(daysRemaining);
 
-  const handleAddWatering = () => {
-    addWateringRecord(id, wateringNotes);
-    setWateringNotes('');
-    setShowWateringModal(false);
+  const handleAddWatering = async () => {
+    setWateringUploading(true);
+    try {
+      await addWateringEvent({
+        bonsaiId: id,
+        notes: wateringNotes,
+        photoFiles: wateringPhotos.length > 0 ? wateringPhotos : undefined,
+      });
+      setWateringNotes('');
+      setWateringPhotos([]);
+      setShowWateringModal(false);
+    } finally {
+      setWateringUploading(false);
+    }
   };
 
-  const handleAddFertilizing = () => {
+  const handleAddFertilizing = async () => {
     if (!fertilizerAmount.trim()) return;
-    addFertilizingRecord(id, fertilizerType, fertilizerAmount, fertilizerNotes);
-    setFertilizerAmount('');
-    setFertilizerNotes('');
-    setShowFertilizingModal(false);
+    setFertilizingUploading(true);
+    try {
+      await addFertilizingEvent({
+        bonsaiId: id,
+        fertilizerType,
+        amount: fertilizerAmount,
+        notes: fertilizerNotes,
+        photoFiles: fertilizingPhotos.length > 0 ? fertilizingPhotos : undefined,
+      });
+      setFertilizerAmount('');
+      setFertilizerNotes('');
+      setFertilizingPhotos([]);
+      setShowFertilizingModal(false);
+    } finally {
+      setFertilizingUploading(false);
+    }
   };
 
   const handleAddPruning = async () => {
     if (!pruningLocation.trim()) return;
     setPruningUploading(true);
     try {
-      let beforePhotoId: string | null = null;
-      let afterPhotoId: string | null = null;
-
-      if (beforePhotoFile) {
-        const photo = await addPhoto(id, beforePhotoFile, '修剪前');
-        beforePhotoId = photo.id;
-      }
-      if (afterPhotoFile) {
-        const photo = await addPhoto(id, afterPhotoFile, '修剪后');
-        afterPhotoId = photo.id;
-      }
-
-      addPruningRecord(id, pruningLocation, pruningNotes, beforePhotoId, afterPhotoId);
+      await addPruningEvent({
+        bonsaiId: id,
+        pruningLocation,
+        notes: pruningNotes,
+        beforePhotoFile,
+        afterPhotoFile,
+      });
       setPruningLocation('');
       setPruningNotes('');
       setBeforePhotoFile(null);
@@ -139,7 +160,7 @@ const BonsaiDetail = () => {
     if (!photoFile) return;
     setUploading(true);
     try {
-      await addPhoto(id, photoFile, photoCaption);
+      await addStandalonePhoto(id, photoFile, photoCaption);
       setPhotoFile(null);
       setPhotoCaption('');
       setShowPhotoModal(false);
@@ -151,6 +172,25 @@ const BonsaiDetail = () => {
   const handleDelete = () => {
     deleteBonsai(id);
     navigate('/bonsai');
+  };
+
+  const getPruningBeforeAfterPhotos = (event: CareEvent): { before: PhotoType | null; after: PhotoType | null } => {
+    const eventPhotos = getEventPhotos(event.id);
+    let before: PhotoType | null = null;
+    let after: PhotoType | null = null;
+    for (const p of eventPhotos) {
+      if (p.caption === '修剪前' && !before) before = p;
+      else if (p.caption === '修剪后' && !after) after = p;
+    }
+    if (!before && !after) {
+      if (eventPhotos.length >= 2) {
+        before = eventPhotos[0];
+        after = eventPhotos[1];
+      } else if (eventPhotos.length === 1) {
+        after = eventPhotos[0];
+      }
+    }
+    return { before, after };
   };
 
   const getStatusBadgeClass = () => {
@@ -186,6 +226,28 @@ const BonsaiDetail = () => {
     { id: 'pruning', label: '修剪日志', icon: Scissors },
     { id: 'photos', label: '照片时间线', icon: Image },
   ];
+
+  const addWateringPhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (files && files.length > 0) {
+      setWateringPhotos([...wateringPhotos, ...Array.from(files)]);
+    }
+  };
+
+  const removeWateringPhoto = (index: number) => {
+    setWateringPhotos(wateringPhotos.filter((_, i) => i !== index));
+  };
+
+  const addFertilizingPhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (files && files.length > 0) {
+      setFertilizingPhotos([...fertilizingPhotos, ...Array.from(files)]);
+    }
+  };
+
+  const removeFertilizingPhoto = (index: number) => {
+    setFertilizingPhotos(fertilizingPhotos.filter((_, i) => i !== index));
+  };
 
   return (
     <div className="min-h-screen">
@@ -408,15 +470,15 @@ const BonsaiDetail = () => {
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">
                     <span className="text-forest-600">浇水次数</span>
-                    <span className="font-bold text-forest-800">{wateringRecords.length}</span>
+                    <span className="font-bold text-forest-800">{wateringEvents.length}</span>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-forest-600">施肥次数</span>
-                    <span className="font-bold text-forest-800">{fertilizingRecords.length}</span>
+                    <span className="font-bold text-forest-800">{fertilizingEvents.length}</span>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-forest-600">修剪次数</span>
-                    <span className="font-bold text-forest-800">{pruningRecords.length}</span>
+                    <span className="font-bold text-forest-800">{pruningEvents.length}</span>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-forest-600">照片数量</span>
@@ -443,26 +505,52 @@ const BonsaiDetail = () => {
               </button>
             </div>
 
-            {wateringRecords.length > 0 ? (
+            {wateringEvents.length > 0 ? (
               <div className="card overflow-hidden">
                 <table className="w-full">
                   <thead className="bg-forest-50">
                     <tr>
                       <th className="px-6 py-3 text-left text-sm font-medium text-forest-800">时间</th>
+                      <th className="px-6 py-3 text-left text-sm font-medium text-forest-800">照片</th>
                       <th className="px-6 py-3 text-left text-sm font-medium text-forest-800">备注</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-forest-100">
-                    {wateringRecords.map((record, index) => (
-                      <tr key={record.id} className="hover:bg-forest-50/50" style={{ animationDelay: `${index * 0.05}s` }}>
-                        <td className="px-6 py-4 text-forest-900">
-                          {formatDateTime(record.date)}
-                        </td>
-                        <td className="px-6 py-4 text-forest-700">
-                          {record.notes || '-'}
-                        </td>
-                      </tr>
-                    ))}
+                    {wateringEvents.map((event, index) => {
+                      const eventPhotos = getEventPhotos(event.id);
+                      return (
+                        <tr key={event.id} className="hover:bg-forest-50/50" style={{ animationDelay: `${index * 0.05}s` }}>
+                          <td className="px-6 py-4 text-forest-900">
+                            {formatDateTime(event.timestamp)}
+                          </td>
+                          <td className="px-6 py-4">
+                            {eventPhotos.length > 0 ? (
+                              <div className="flex gap-1">
+                                {eventPhotos.slice(0, 3).map((p) => (
+                                  <img
+                                    key={p.id}
+                                    src={p.dataUrl}
+                                    alt="浇水照片"
+                                    className="w-10 h-10 rounded object-cover cursor-pointer hover:scale-110 transition-transform"
+                                    onClick={() => window.open(p.dataUrl, '_blank')}
+                                  />
+                                ))}
+                                {eventPhotos.length > 3 && (
+                                  <span className="w-10 h-10 rounded bg-forest-100 flex items-center justify-center text-xs text-forest-600">
+                                    +{eventPhotos.length - 3}
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-forest-400 text-sm">-</span>
+                            )}
+                          </td>
+                          <td className="px-6 py-4 text-forest-700">
+                            {event.notes || '-'}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -493,7 +581,7 @@ const BonsaiDetail = () => {
               </button>
             </div>
 
-            {fertilizingRecords.length > 0 ? (
+            {fertilizingEvents.length > 0 ? (
               <div className="card overflow-hidden">
                 <table className="w-full">
                   <thead className="bg-forest-50">
@@ -501,28 +589,55 @@ const BonsaiDetail = () => {
                       <th className="px-6 py-3 text-left text-sm font-medium text-forest-800">时间</th>
                       <th className="px-6 py-3 text-left text-sm font-medium text-forest-800">类型</th>
                       <th className="px-6 py-3 text-left text-sm font-medium text-forest-800">用量</th>
+                      <th className="px-6 py-3 text-left text-sm font-medium text-forest-800">照片</th>
                       <th className="px-6 py-3 text-left text-sm font-medium text-forest-800">备注</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-forest-100">
-                    {fertilizingRecords.map((record, index) => (
-                      <tr key={record.id} className="hover:bg-forest-50/50" style={{ animationDelay: `${index * 0.05}s` }}>
-                        <td className="px-6 py-4 text-forest-900">
-                          {formatDateTime(record.date)}
-                        </td>
-                        <td className="px-6 py-4">
-                          <span className={`badge ${record.type === 'slow_release' ? 'bg-forest-100 text-forest-800' : 'bg-amber-100 text-amber-800'}`}>
-                            {record.type === 'slow_release' ? '缓释肥' : '液肥'}
-                          </span>
-                        </td>
-                        <td className="px-6 py-4 text-forest-700 font-medium">
-                          {record.amount}
-                        </td>
-                        <td className="px-6 py-4 text-forest-600">
-                          {record.notes || '-'}
-                        </td>
-                      </tr>
-                    ))}
+                    {fertilizingEvents.map((event, index) => {
+                      const eventPhotos = getEventPhotos(event.id);
+                      const fertEvent = event as Extract<CareEvent, { type: 'fertilizing' }>;
+                      return (
+                        <tr key={event.id} className="hover:bg-forest-50/50" style={{ animationDelay: `${index * 0.05}s` }}>
+                          <td className="px-6 py-4 text-forest-900">
+                            {formatDateTime(event.timestamp)}
+                          </td>
+                          <td className="px-6 py-4">
+                            <span className={`badge ${fertEvent.fertilizerType === 'slow_release' ? 'bg-forest-100 text-forest-800' : 'bg-amber-100 text-amber-800'}`}>
+                              {fertEvent.fertilizerType === 'slow_release' ? '缓释肥' : '液肥'}
+                            </span>
+                          </td>
+                          <td className="px-6 py-4 text-forest-700 font-medium">
+                            {fertEvent.amount}
+                          </td>
+                          <td className="px-6 py-4">
+                            {eventPhotos.length > 0 ? (
+                              <div className="flex gap-1">
+                                {eventPhotos.slice(0, 3).map((p) => (
+                                  <img
+                                    key={p.id}
+                                    src={p.dataUrl}
+                                    alt="施肥照片"
+                                    className="w-10 h-10 rounded object-cover cursor-pointer hover:scale-110 transition-transform"
+                                    onClick={() => window.open(p.dataUrl, '_blank')}
+                                  />
+                                ))}
+                                {eventPhotos.length > 3 && (
+                                  <span className="w-10 h-10 rounded bg-forest-100 flex items-center justify-center text-xs text-forest-600">
+                                    +{eventPhotos.length - 3}
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-forest-400 text-sm">-</span>
+                            )}
+                          </td>
+                          <td className="px-6 py-4 text-forest-600">
+                            {event.notes || '-'}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -553,34 +668,34 @@ const BonsaiDetail = () => {
               </button>
             </div>
 
-            {pruningRecords.length > 0 ? (
+            {pruningEvents.length > 0 ? (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                {pruningRecords.map((record, index) => {
-                  const beforePhoto = record.beforePhotoId ? getPhotoById(record.beforePhotoId) : null;
-                  const afterPhoto = record.afterPhotoId ? getPhotoById(record.afterPhotoId) : null;
+                {pruningEvents.map((event, index) => {
+                  const pruningEvent = event as Extract<CareEvent, { type: 'pruning' }>;
+                  const { before, after } = getPruningBeforeAfterPhotos(event);
                   return (
-                    <div key={record.id} className="card p-6 animate-fade-in-up" style={{ animationDelay: `${index * 0.05}s`, opacity: 0 }}>
+                    <div key={event.id} className="card p-6 animate-fade-in-up" style={{ animationDelay: `${index * 0.05}s`, opacity: 0 }}>
                       <div className="flex items-start justify-between mb-4">
                         <div className="flex items-center gap-3">
                           <div className="w-10 h-10 rounded-xl bg-earth-100 flex items-center justify-center">
                             <Scissors className="w-5 h-5 text-earth-700" />
                           </div>
                           <div>
-                            <p className="text-sm text-forest-500">{formatDateTime(record.date)}</p>
-                            <p className="font-medium text-forest-900">{record.branchLocation}</p>
+                            <p className="text-sm text-forest-500">{formatDateTime(event.timestamp)}</p>
+                            <p className="font-medium text-forest-900">{pruningEvent.pruningLocation}</p>
                           </div>
                         </div>
                       </div>
-                      {(beforePhoto || afterPhoto) && (
-                        <div className={`mb-4 grid gap-3 ${beforePhoto && afterPhoto ? 'grid-cols-2' : 'grid-cols-1'}`}>
-                          {beforePhoto && (
+                      {(before || after) && (
+                        <div className={`mb-4 grid gap-3 ${before && after ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                          {before && (
                             <div className="relative group">
                               <div className="aspect-video rounded-lg overflow-hidden bg-forest-50">
                                 <img
-                                  src={beforePhoto.dataUrl}
+                                  src={before.dataUrl}
                                   alt="修剪前"
                                   className="w-full h-full object-cover cursor-pointer transition-transform group-hover:scale-105"
-                                  onClick={() => window.open(beforePhoto.dataUrl, '_blank')}
+                                  onClick={() => window.open(before.dataUrl, '_blank')}
                                 />
                               </div>
                               <span className="absolute top-2 left-2 px-2 py-1 bg-amber-600/90 text-white text-xs rounded-md font-medium">
@@ -588,14 +703,14 @@ const BonsaiDetail = () => {
                               </span>
                             </div>
                           )}
-                          {afterPhoto && (
+                          {after && (
                             <div className="relative group">
                               <div className="aspect-video rounded-lg overflow-hidden bg-forest-50">
                                 <img
-                                  src={afterPhoto.dataUrl}
+                                  src={after.dataUrl}
                                   alt="修剪后"
                                   className="w-full h-full object-cover cursor-pointer transition-transform group-hover:scale-105"
-                                  onClick={() => window.open(afterPhoto.dataUrl, '_blank')}
+                                  onClick={() => window.open(after.dataUrl, '_blank')}
                                 />
                               </div>
                               <span className="absolute top-2 left-2 px-2 py-1 bg-forest-600/90 text-white text-xs rounded-md font-medium">
@@ -605,9 +720,9 @@ const BonsaiDetail = () => {
                           )}
                         </div>
                       )}
-                      {record.notes && (
+                      {event.notes && (
                         <div className="p-4 bg-parchment/50 rounded-xl">
-                          <p className="text-sm text-forest-700">{record.notes}</p>
+                          <p className="text-sm text-forest-700">{event.notes}</p>
                         </div>
                       )}
                     </div>
@@ -652,9 +767,13 @@ const BonsaiDetail = () => {
 
       <Modal
         isOpen={showWateringModal}
-        onClose={() => setShowWateringModal(false)}
+        onClose={() => {
+          setShowWateringModal(false);
+          setWateringNotes('');
+          setWateringPhotos([]);
+        }}
         title="记录浇水"
-        size="sm"
+        size="md"
       >
         <div className="space-y-4">
           <div>
@@ -667,15 +786,56 @@ const BonsaiDetail = () => {
               rows={3}
             />
           </div>
+          <div>
+            <label className="label">照片（可选，可多选）</label>
+            {wateringPhotos.length > 0 && (
+              <div className="flex flex-wrap gap-2 mb-3">
+                {wateringPhotos.map((file, idx) => (
+                  <div key={idx} className="relative">
+                    <img
+                      src={URL.createObjectURL(file)}
+                      alt={`浇水照片${idx + 1}`}
+                      className="w-20 h-20 object-cover rounded-lg"
+                    />
+                    <button
+                      onClick={() => removeWateringPhoto(idx)}
+                      className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-red-500 text-white flex items-center justify-center text-xs"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <label className="block w-full p-4 border-2 border-dashed border-forest-300 rounded-xl flex flex-col items-center justify-center cursor-pointer hover:border-sky-500 hover:bg-sky-50/50 transition-all">
+              <Image className="w-6 h-6 text-forest-400 mb-1" />
+              <p className="text-sm text-forest-600">点击添加照片</p>
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                className="hidden"
+                onChange={addWateringPhoto}
+              />
+            </label>
+          </div>
           <div className="flex gap-3 justify-end pt-4">
             <button
-              onClick={() => setShowWateringModal(false)}
+              onClick={() => {
+                setShowWateringModal(false);
+                setWateringNotes('');
+                setWateringPhotos([]);
+              }}
               className="btn-outline"
             >
               取消
             </button>
-            <button onClick={handleAddWatering} className="btn-primary">
-              确认浇水
+            <button
+              onClick={handleAddWatering}
+              disabled={wateringUploading}
+              className="btn-primary disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {wateringUploading ? '保存中...' : '确认浇水'}
             </button>
           </div>
         </div>
@@ -683,9 +843,14 @@ const BonsaiDetail = () => {
 
       <Modal
         isOpen={showFertilizingModal}
-        onClose={() => setShowFertilizingModal(false)}
+        onClose={() => {
+          setShowFertilizingModal(false);
+          setFertilizerAmount('');
+          setFertilizerNotes('');
+          setFertilizingPhotos([]);
+        }}
         title="记录施肥"
-        size="sm"
+        size="md"
       >
         <div className="space-y-4">
           <div>
@@ -730,6 +895,39 @@ const BonsaiDetail = () => {
             />
           </div>
           <div>
+            <label className="label">照片（可选，可多选）</label>
+            {fertilizingPhotos.length > 0 && (
+              <div className="flex flex-wrap gap-2 mb-3">
+                {fertilizingPhotos.map((file, idx) => (
+                  <div key={idx} className="relative">
+                    <img
+                      src={URL.createObjectURL(file)}
+                      alt={`施肥照片${idx + 1}`}
+                      className="w-20 h-20 object-cover rounded-lg"
+                    />
+                    <button
+                      onClick={() => removeFertilizingPhoto(idx)}
+                      className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-red-500 text-white flex items-center justify-center text-xs"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <label className="block w-full p-4 border-2 border-dashed border-forest-300 rounded-xl flex flex-col items-center justify-center cursor-pointer hover:border-forest-500 hover:bg-forest-50/50 transition-all">
+              <Image className="w-6 h-6 text-forest-400 mb-1" />
+              <p className="text-sm text-forest-600">点击添加照片</p>
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                className="hidden"
+                onChange={addFertilizingPhoto}
+              />
+            </label>
+          </div>
+          <div>
             <label className="label">备注（可选）</label>
             <textarea
               value={fertilizerNotes}
@@ -741,13 +939,22 @@ const BonsaiDetail = () => {
           </div>
           <div className="flex gap-3 justify-end pt-4">
             <button
-              onClick={() => setShowFertilizingModal(false)}
+              onClick={() => {
+                setShowFertilizingModal(false);
+                setFertilizerAmount('');
+                setFertilizerNotes('');
+                setFertilizingPhotos([]);
+              }}
               className="btn-outline"
             >
               取消
             </button>
-            <button onClick={handleAddFertilizing} className="btn-primary">
-              确认施肥
+            <button
+              onClick={handleAddFertilizing}
+              disabled={!fertilizerAmount.trim() || fertilizingUploading}
+              className="btn-primary disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {fertilizingUploading ? '保存中...' : '确认施肥'}
             </button>
           </div>
         </div>
